@@ -1,0 +1,14 @@
+node_modules/
+dist/
+output/
+*.log
+.DS_Store
+.env
+*.local
+.vercel
+*.tsbuildinfo
+coverage/
+*.mp4
+*.webm
+assets/
+!assets/.gitkeep
