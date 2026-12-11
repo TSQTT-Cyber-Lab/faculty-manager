@@ -1,4 +1,5 @@
 import { KINDS, type FieldDef, type KindDef } from "@/lib/catalog";
+import type { PoolClient } from "pg";
 import { pool, transaction } from "@/lib/db";
 import { ApiError, guard, id, num, readJson, route, str } from "@/lib/http";
 
@@ -26,6 +27,40 @@ function parse(field: FieldDef, value: unknown) {
 
 const keyOf = (def: KindDef, raw: string | null) =>
   def.pk === "id" ? id(raw, "Mã") : str(raw, "Mã", 100);
+
+/** A course that is already scheduled must not gain a lecturer double-booked elsewhere or outgrow its rooms. */
+async function checkCourseEdit(client: PoolClient, courseId: number, lecturerId: number, students: number) {
+  const old = (await client.query<{ lecturer_id: number; students: number }>("select lecturer_id, students from courses where id = $1 for update", [courseId])).rows[0];
+  if (!old) throw new ApiError(404, "Không tìm thấy bản ghi.");
+
+  if (old.lecturer_id !== lecturerId) {
+    const clash = (
+      await client.query<{ day: number; session: string; code: string }>(
+        `select s1.day, s1.session, c2.code
+           from schedules s1
+           join schedules s2 on s2.semester_id = s1.semester_id and s2.day = s1.day
+                            and s2.session = s1.session and s2.course_id <> s1.course_id
+           join courses c2 on c2.id = s2.course_id
+          where s1.course_id = $1 and c2.lecturer_id = $2 limit 1`,
+        [courseId, lecturerId]
+      )
+    ).rows[0];
+    if (clash) {
+      throw new ApiError(409, `Giảng viên mới đã dạy lớp ${clash.code} vào Thứ ${clash.day} (${clash.session}), trùng với lịch của lớp này. Hãy xóa hoặc đổi lịch trước.`);
+    }
+  }
+
+  if (students > old.students) {
+    const small = (
+      await client.query<{ room_code: string; capacity: number }>(
+        `select r.code as room_code, r.capacity from schedules s join rooms r on r.code = s.room_code
+          where s.course_id = $1 and r.capacity < $2 limit 1`,
+        [courseId, students]
+      )
+    ).rows[0];
+    if (small) throw new ApiError(409, `Sĩ số ${students} vượt sức chứa phòng ${small.room_code} (${small.capacity} chỗ) mà lớp đang được xếp.`);
+  }
+}
 
 // Only one semester may be current at a time.
 const SINGLE_ACTIVE = "update semesters set is_active = false where id <> $1";
@@ -63,6 +98,10 @@ export const PATCH = route(async (request: Request, ctx: Ctx) => {
   const values = fields.map((field) => parse(field, body[field.key]));
 
   await transaction(async (client) => {
+    if (def.table === "courses") {
+      const next = Object.fromEntries(fields.map((field, i) => [field.key, values[i]]));
+      await checkCourseEdit(client, key as number, next.lecturerId as number, next.students as number);
+    }
     const sets = fields.map((field, i) => `${field.col} = $${i + 1}`).join(", ");
     const updated = await client.query(`update ${def.table} set ${sets} where ${def.pk} = $${values.length + 1}`, [...values, key]);
     if (!updated.rowCount) throw new ApiError(404, "Không tìm thấy bản ghi.");

@@ -1,4 +1,5 @@
 import { BookOpen, CalendarCheck, FlaskConical, Hourglass, TriangleAlert, Users } from "lucide-react";
+import { TeamSection } from "@/components/TeamSection";
 import { Empty, PageHeader, StatCard } from "@/components/ui";
 import { isAdmin } from "@/lib/auth";
 import { loadPage } from "@/lib/page";
@@ -93,6 +94,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </ul>
         </section>
       </div>
+      <TeamSection />
     </>
   );
 }

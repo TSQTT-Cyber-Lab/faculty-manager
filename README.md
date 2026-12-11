@@ -77,6 +77,7 @@ proxy.ts           Chặn nhanh người chưa đăng nhập
 
 - **Giờ giảng dạy** = tổng (số tiết × hệ số) các lớp học phần + giờ hướng dẫn sinh viên.
 - **Giờ NCKH** = giờ quy đổi của công trình **đã duyệt** × tỷ lệ đóng góp của từng tác giả (tổng 100%).
-- **Danh mục:** lớp học phần thuộc về một học kỳ; học kỳ, giảng viên và phòng học dùng chung. Chỉ một học kỳ được đặt là hiện hành. Không xóa được bản ghi đang được dùng (ví dụ giảng viên đang có lớp hoặc đang gắn với tài khoản).
+- **Danh mục:** lớp học phần thuộc về một học kỳ; học kỳ, giảng viên và phòng học dùng chung. Chỉ một học kỳ được đặt là hiện hành. Không xóa được bản ghi đang được dùng (ví dụ giảng viên đang có lớp hoặc đang gắn với tài khoản). Sửa lớp đã xếp lịch bị từ chối nếu giảng viên mới trùng giờ dạy lớp khác, hoặc sĩ số mới vượt sức chứa phòng đã xếp.
+- **Trang chủ** có phần giới thiệu đội ngũ giảng viên Khoa CNTT & Bán dẫn (nội dung trong `lib/team.ts`, ảnh lấy từ tbd.edu.vn).
 - **Xếp lịch** từ chối khi trùng phòng, trùng giảng viên, trùng lớp trong cùng buổi, hoặc lớp vượt sức chứa phòng. Nhập hàng loạt từ CSV/XLSX (tối đa 500 dòng) là thao tác tất cả hoặc không có gì.
 - Giảng viên kê khai công trình có tên mình sẽ ở trạng thái chờ duyệt; quản trị khoa ghi nhận thì được duyệt ngay.
