@@ -34,6 +34,7 @@ docker compose up -d --build
 
 Mở <http://localhost:3000>. Lần chạy đầu tiên, ứng dụng tự tạo bảng và tạo tài khoản quản trị hệ thống theo `SUPER_ADMIN_USERNAME` / `SUPER_ADMIN_PASSWORD` (mặc định `admin` / `123456`, sẽ bị yêu cầu đổi ngay khi đăng nhập). Dữ liệu nằm trong volume `pgdata`.
 
+- Mật khẩu cơ sở dữ liệu được truyền qua biến `PG*` nên có thể chứa ký tự đặc biệt như `@ : / #`.
 - Đặt `SEED_DEMO_DATA=true` trước lần chạy đầu để nạp dữ liệu mẫu (giảng viên, lớp, lịch). Chỉ nạp khi cơ sở dữ liệu còn trống.
 - Đặt `COOKIE_SECURE=true` khi đặt sau proxy HTTPS (Nginx, Traefik, Caddy).
 - Sao lưu: `docker compose exec db pg_dump -U faculty faculty > backup.sql`.
@@ -41,7 +42,7 @@ Mở <http://localhost:3000>. Lần chạy đầu tiên, ứng dụng tự tạo
 
 ## Chạy khi phát triển
 
-Cần Node.js 22+ và một PostgreSQL đang chạy.
+Cần Node.js 22+ (phiên bản khai báo trong `.nvmrc` và `engines` của `package.json`; dùng `nvm use` nếu có nvm) và một PostgreSQL đang chạy. Có thể chỉ chạy cơ sở dữ liệu bằng `docker compose up -d db` (cần đặt `POSTGRES_PASSWORD` và mở cổng 5432 nếu muốn nối từ máy chủ).
 
 ```bash
 cp .env.example .env.local   # chỉnh DATABASE_URL cho khớp PostgreSQL của bạn

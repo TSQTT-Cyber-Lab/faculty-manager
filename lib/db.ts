@@ -8,8 +8,8 @@ const globalForPool = globalThis as unknown as { pgPool?: Pool };
 export const pool =
   globalForPool.pgPool ??
   new Pool({
-    connectionString:
-      process.env.DATABASE_URL ?? "postgres://faculty:faculty@localhost:5432/faculty",
+    // DATABASE_URL, or the standard PGHOST/PGUSER/PGPASSWORD/PGDATABASE variables when unset.
+    connectionString: process.env.DATABASE_URL,
     max: 10,
   });
 globalForPool.pgPool = pool;
