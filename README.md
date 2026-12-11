@@ -18,7 +18,7 @@ Mỗi cấp chỉ được tạo, khóa/mở khóa và đặt lại mật khẩu
 | Cấp | Vai trò | Quyền chính |
 | --- | --- | --- |
 | 3 | `super_admin` – Quản trị hệ thống | Mọi quyền của quản trị khoa, tạo tài khoản quản trị khoa |
-| 2 | `admin` – Quản trị khoa | Xếp lịch, phê duyệt công trình, xem toàn bộ báo cáo, tạo tài khoản cố vấn/giảng viên |
+| 2 | `admin` – Quản trị khoa | Quản lý danh mục (học kỳ, giảng viên, lớp học phần, phòng học), xếp lịch, phê duyệt công trình, xem toàn bộ báo cáo, tạo tài khoản cố vấn/giảng viên |
 | 1 | `advisor` – Cố vấn học tập | Xem lịch, ghi chú cho lớp mình cố vấn, xem giờ chuẩn của mình |
 | 1 | `faculty` – Giảng viên | Xem lịch, kê khai công trình (chờ duyệt), xem giờ chuẩn của mình |
 
@@ -63,10 +63,10 @@ npm run build
 ```text
 app/
   login/           Đăng nhập
-  (app)/           Khu vực sau đăng nhập: tổng quan, lịch, NCKH, cố vấn, báo cáo, tài khoản
-  api/             Route Handlers: auth, schedules, research, classes/[id]/notes, users
+  (app)/           Khu vực sau đăng nhập: tổng quan, lịch, NCKH, cố vấn, báo cáo, danh mục, tài khoản
+  api/             Route Handlers: auth, schedules, research, classes/[id]/notes, users, catalog/[kind]
 components/        AppShell (thanh bên, chọn học kỳ), thành phần giao diện dùng chung
-lib/               db, auth, phân quyền, truy vấn dữ liệu, tính giờ chuẩn
+lib/               db, auth, phân quyền, truy vấn dữ liệu, tính giờ chuẩn, khai báo trường danh mục (catalog.ts)
 db/migrations/     Cấu trúc cơ sở dữ liệu
 db/demo/           Dữ liệu mẫu
 public/brand/      Logo VPU (SVG)
@@ -77,5 +77,6 @@ proxy.ts           Chặn nhanh người chưa đăng nhập
 
 - **Giờ giảng dạy** = tổng (số tiết × hệ số) các lớp học phần + giờ hướng dẫn sinh viên.
 - **Giờ NCKH** = giờ quy đổi của công trình **đã duyệt** × tỷ lệ đóng góp của từng tác giả (tổng 100%).
+- **Danh mục:** lớp học phần thuộc về một học kỳ; học kỳ, giảng viên và phòng học dùng chung. Chỉ một học kỳ được đặt là hiện hành. Không xóa được bản ghi đang được dùng (ví dụ giảng viên đang có lớp hoặc đang gắn với tài khoản).
 - **Xếp lịch** từ chối khi trùng phòng, trùng giảng viên, trùng lớp trong cùng buổi, hoặc lớp vượt sức chứa phòng. Nhập hàng loạt từ CSV/XLSX (tối đa 500 dòng) là thao tác tất cả hoặc không có gì.
 - Giảng viên kê khai công trình có tên mình sẽ ở trạng thái chờ duyệt; quản trị khoa ghi nhận thì được duyệt ngay.

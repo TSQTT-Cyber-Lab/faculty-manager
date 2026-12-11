@@ -10,6 +10,7 @@ import {
   FlaskConical,
   KeyRound,
   LayoutDashboard,
+  Library,
   LogOut,
   Menu,
   UserCog,
@@ -30,6 +31,7 @@ const NAV = [
   { href: "/research", label: "Nghiên cứu khoa học", icon: FlaskConical },
   { href: "/advising", label: "Cố vấn & hướng dẫn", icon: Users },
   { href: "/reports", label: "Báo cáo giờ chuẩn", icon: BarChart3 },
+  { href: "/catalog", label: "Danh mục", icon: Library, adminOnly: true },
   { href: "/users", label: "Quản lý tài khoản", icon: UserCog, adminOnly: true },
   { href: "/account", label: "Đổi mật khẩu", icon: KeyRound },
 ];

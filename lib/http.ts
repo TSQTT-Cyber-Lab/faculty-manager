@@ -75,7 +75,9 @@ export function route<A extends unknown[]>(handler: (...args: A) => Promise<Resp
       if (error instanceof ApiError) return Response.json({ error: error.message }, { status: error.status });
       const code = (error as { code?: string }).code;
       if (code === "23505") return Response.json({ error: "Dữ liệu bị trùng với bản ghi đã có." }, { status: 409 });
-      if (code === "23503") return Response.json({ error: "Dữ liệu tham chiếu không tồn tại hoặc đang được sử dụng." }, { status: 409 });
+      if (code === "23503" || code === "23001") return Response.json({ error: "Dữ liệu tham chiếu không tồn tại hoặc đang được sử dụng." }, { status: 409 });
+      // e.g. deleting a lecturer still linked to a faculty/advisor account.
+      if (code === "23514") return Response.json({ error: "Thao tác vi phạm ràng buộc dữ liệu (ví dụ giảng viên đang gắn với tài khoản)." }, { status: 409 });
       console.error(error);
       return Response.json({ error: "Lỗi máy chủ, vui lòng thử lại." }, { status: 500 });
     }
