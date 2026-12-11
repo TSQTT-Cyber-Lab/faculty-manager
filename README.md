@@ -38,14 +38,16 @@ Mở <http://localhost:3000>. Lần chạy đầu tiên, ứng dụng tự tạo
 - Đặt `SEED_DEMO_DATA=true` trước lần chạy đầu để nạp dữ liệu mẫu (giảng viên, lớp, lịch). Chỉ nạp khi cơ sở dữ liệu còn trống.
 - Đặt `COOKIE_SECURE=true` khi đặt sau proxy HTTPS (Nginx, Traefik, Caddy).
 - Sao lưu: `docker compose exec db pg_dump -U faculty faculty > backup.sql`.
-- Dừng và xóa toàn bộ dữ liệu: `docker compose down -v`.
+- Cổng cơ sở dữ liệu chỉ mở trên `127.0.0.1:${DB_PORT}` (không lộ ra mạng); đổi `DB_PORT` nếu bị trùng cổng.
+- Dừng, giữ dữ liệu: `docker compose stop`. Dừng và xóa toàn bộ dữ liệu: `docker compose down -v`.
 
 ## Chạy khi phát triển
 
-Cần Node.js 22+ (phiên bản khai báo trong `.nvmrc` và `engines` của `package.json`; dùng `nvm use` nếu có nvm) và một PostgreSQL đang chạy. Có thể chỉ chạy cơ sở dữ liệu bằng `docker compose up -d db` (cần đặt `POSTGRES_PASSWORD` và mở cổng 5432 nếu muốn nối từ máy chủ).
+Cần Node.js 22+ (phiên bản khai báo trong `.nvmrc` và `engines` của `package.json`; dùng `nvm use` nếu có nvm) và một PostgreSQL đang chạy. Có thể chỉ chạy cơ sở dữ liệu bằng `docker compose up -d db` (cổng `DB_PORT`, mặc định 5432, chỉ mở trên `127.0.0.1`; đặt `POSTGRES_PASSWORD` trong `.env`).
 
 ```bash
 cp .env.example .env.local   # chỉnh DATABASE_URL cho khớp PostgreSQL của bạn
+                             # (dùng DB của compose: postgres://faculty:<POSTGRES_PASSWORD>@localhost:5432/faculty)
 npm install
 npm run dev
 ```

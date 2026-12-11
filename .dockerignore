@@ -3,7 +3,7 @@
 node_modules
 .env*
 !.env.example
-design-system
+.playwright-mcp
 *.md
-npm-debug.log*
 *.tsbuildinfo
+npm-debug.log*
