@@ -35,7 +35,7 @@ export default async function LoginPage() {
           className="relative h-auto w-56 sm:w-72"
         />
         <div className="relative my-10 hidden max-w-xl lg:block">
-          <p className="text-sm font-semibold tracking-widest text-gold-400 uppercase">Faculty Manager</p>
+          <p className="text-sm font-semibold tracking-widest text-gold-400 uppercase">Khoa Hàng không và Công nghệ ứng dụng</p>
           <h1 className="mt-3 text-4xl leading-tight font-bold text-balance">
             Quản lý giảng viên gọn gàng, minh bạch, đúng định mức.
           </h1>
