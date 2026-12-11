@@ -3,10 +3,10 @@ insert into semesters (name, is_active) values
   ('HK1 (2026-2027)', true), ('HK2 (2026-2027)', false), ('HK Hè (2026-2027)', false);
 
 insert into lecturers (code, name, rank, norm_teaching, norm_research, max_students) values
-  ('GV001', 'PGS.TS. Nguyễn Văn An', 'Phó Giáo sư', 300, 200, 10),
-  ('GV002', 'TS. Trần Thị Bình', 'Giảng viên chính', 280, 160, 8),
-  ('GV003', 'ThS. Lê Hoàng Cường', 'Giảng viên', 270, 120, 6),
-  ('GV004', 'TS. Phạm Minh Dung', 'Giảng viên', 270, 150, 8);
+  ('GV001', 'ThS. Nguyễn Đăng Bắc', 'Trưởng khoa', 300, 200, 10),
+  ('GV002', 'TS. Phan Thanh Sơn', 'Giảng viên', 280, 160, 8),
+  ('GV003', 'TS. Nguyễn Trùng Lập', 'Giảng viên', 270, 120, 6),
+  ('GV004', 'TS. Đặng Trường Sơn', 'Giảng viên', 270, 150, 8);
 
 insert into rooms (code, capacity) values ('A201', 60), ('A202', 90), ('LAB-01', 45);
 
