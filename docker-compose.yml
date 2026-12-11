@@ -1,42 +1,39 @@
-x-app-build: &app-build
-  context: .
-  args:
-    NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?Set NEXT_PUBLIC_SUPABASE_URL in .env.production}
-    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?Set NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY in .env.production}
-
 services:
-  app:
-    image: faculty-manager:production
-    build: *app-build
-    env_file:
-      - .env.production
-    environment:
-      NODE_ENV: production
-      HOSTNAME: 0.0.0.0
-      PORT: 3000
-    ports:
-      - "127.0.0.1:3000:3000"
+  db:
+    image: postgres:17-alpine
     restart: unless-stopped
-    init: true
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-faculty}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Đặt POSTGRES_PASSWORD trong tệp .env}
+      POSTGRES_DB: ${POSTGRES_DB:-faculty}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test:
-        - CMD
-        - node
-        - -e
-        - "fetch('http://127.0.0.1:3000/login').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-faculty}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-faculty}
+      SUPER_ADMIN_USERNAME: ${SUPER_ADMIN_USERNAME:-admin}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-123456}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 20s
+      start_period: 30s
 
-  bootstrap-admin:
-    image: faculty-manager:production
-    build: *app-build
-    profiles:
-      - bootstrap
-    env_file:
-      - .env.production
-      - .env.bootstrap
-    entrypoint:
-      - node
-      - ./scripts/bootstrap-admin.mjs
+volumes:
+  pgdata:

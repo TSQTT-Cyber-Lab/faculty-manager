@@ -1,120 +1,81 @@
-# Faculty Management System
+# Faculty Manager
 
-Next.js application for lecturer workloads, teaching schedules, research, academic advising, and workload reports at Victoria Pacific University.
+Hệ thống quản lý giảng viên của Trường Đại học Victoria Thái Bình Dương: giờ chuẩn, lịch giảng dạy, nghiên cứu khoa học, cố vấn học tập và hướng dẫn sinh viên. Giao diện dùng bộ nhận diện của [tbd.edu.vn](https://tbd.edu.vn) (xanh navy `#283388`, vàng `#EABE67`, font Barlow, logo VPU).
 
-## Stack
+## Công nghệ
 
-- **Frontend:** Next.js App Router, React, Tailwind CSS
-- **Backend:** authenticated Next.js Route Handlers
-- **Database and authentication:** Supabase PostgreSQL and Supabase Auth
-- **Deployment:** Vercel or Docker with an external Supabase project
+| Lớp | Công nghệ |
+| --- | --- |
+| Giao diện | Next.js 16 (App Router), React 19, Tailwind CSS 4, lucide-react |
+| Máy chủ | Route Handlers của Next.js, xác thực bằng phiên (cookie `httpOnly`) |
+| Cơ sở dữ liệu | PostgreSQL chạy cục bộ (không phụ thuộc dịch vụ ngoài) |
+| Đóng gói | Docker Compose: `app` + `db` |
 
-All data API requests require an authenticated account. PostgreSQL Row Level Security is enabled; roles are `admin`, `faculty`, and `advisor`.
+## Phân cấp quản trị
 
-## Supabase setup
+Mỗi cấp chỉ được tạo, khóa/mở khóa và đặt lại mật khẩu cho tài khoản **có cấp thấp hơn**. Việc này được kiểm tra ở máy chủ, không chỉ ẩn nút trên giao diện.
 
-1. Create a Supabase project.
-2. Run [`supabase/migrations/20261209000000_initial_schema.sql`](./supabase/migrations/20261209000000_initial_schema.sql) in the Supabase SQL Editor.
-3. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the project's API settings.
-4. Disable public sign-up in Supabase Authentication.
+| Cấp | Vai trò | Quyền chính |
+| --- | --- | --- |
+| 3 | `super_admin` – Quản trị hệ thống | Mọi quyền của quản trị khoa, tạo tài khoản quản trị khoa |
+| 2 | `admin` – Quản trị khoa | Xếp lịch, phê duyệt công trình, xem toàn bộ báo cáo, tạo tài khoản cố vấn/giảng viên |
+| 1 | `advisor` – Cố vấn học tập | Xem lịch, ghi chú cho lớp mình cố vấn, xem giờ chuẩn của mình |
+| 1 | `faculty` – Giảng viên | Xem lịch, kê khai công trình (chờ duyệt), xem giờ chuẩn của mình |
 
-### Temporary admin account
+Bảo mật: mật khẩu băm `scrypt`; phiên lưu băm SHA-256 trong cơ sở dữ liệu; chặn đăng nhập sai quá 5 lần/15 phút; kiểm tra `Origin` với mọi yêu cầu ghi; khóa hoặc đặt lại mật khẩu sẽ đăng xuất các phiên cũ; tài khoản mới và tài khoản vừa được đặt lại mật khẩu **bắt buộc đổi mật khẩu** trước khi dùng.
 
-The backend maps the configurable username `ADMIN_LOGIN_USERNAME` to the Supabase user email `ADMIN_LOGIN_EMAIL`. The requested temporary credentials are `admin` / `123456`; set the bootstrap password only in a private environment file or secret manager:
+## Chạy bằng Docker (khuyến nghị)
 
-```env
-ADMIN_LOGIN_USERNAME=admin
-ADMIN_LOGIN_EMAIL=admin@example.com
+```bash
+cp .env.example .env        # PowerShell: Copy-Item .env.example .env
+# Sửa POSTGRES_PASSWORD và SUPER_ADMIN_PASSWORD trong .env
+docker compose up -d --build
 ```
 
-Set `BOOTSTRAP_ADMIN_PASSWORD=123456` and `SUPABASE_SERVICE_ROLE_KEY` in a private environment for the one-time bootstrap. The script creates or updates the Supabase Auth user and assigns its `admin` profile. The service-role key is required only for this bootstrap; never expose it with a `NEXT_PUBLIC_` prefix. **Change `123456` before exposing the app to the internet.**
+Mở <http://localhost:3000>. Lần chạy đầu tiên, ứng dụng tự tạo bảng và tạo tài khoản quản trị hệ thống theo `SUPER_ADMIN_USERNAME` / `SUPER_ADMIN_PASSWORD` (mặc định `admin` / `123456`, sẽ bị yêu cầu đổi ngay khi đăng nhập). Dữ liệu nằm trong volume `pgdata`.
 
-For local development, run the bootstrap script after applying the migration:
+- Đặt `SEED_DEMO_DATA=true` trước lần chạy đầu để nạp dữ liệu mẫu (giảng viên, lớp, lịch). Chỉ nạp khi cơ sở dữ liệu còn trống.
+- Đặt `COOKIE_SECURE=true` khi đặt sau proxy HTTPS (Nginx, Traefik, Caddy).
+- Sao lưu: `docker compose exec db pg_dump -U faculty faculty > backup.sql`.
+- Dừng và xóa toàn bộ dữ liệu: `docker compose down -v`.
 
-```powershell
-node --env-file=.env.local scripts/bootstrap-admin.mjs
+## Chạy khi phát triển
+
+Cần Node.js 22+ và một PostgreSQL đang chạy.
+
+```bash
+cp .env.example .env.local   # chỉnh DATABASE_URL cho khớp PostgreSQL của bạn
+npm install
+npm run dev
 ```
 
-The script resets the account password to the configured value whenever it is run. Do not leave the bootstrap password or service-role key in the web app's runtime environment.
+Khi khởi động, `instrumentation.ts` tự chạy các tệp trong [db/migrations](db/migrations) (mỗi tệp một lần, theo bảng `schema_migrations`), nạp dữ liệu mẫu nếu được bật và tạo tài khoản quản trị hệ thống nếu chưa có người dùng nào. Muốn đổi cấu trúc bảng, thêm tệp mới `db/migrations/002_*.sql`, không sửa tệp đã áp dụng.
 
-If bootstrapping manually instead, create the Auth user in Supabase and assign its role with:
+Kiểm tra trước khi commit:
 
-```sql
-insert into public.user_profiles (user_id, full_name, role, lecturer_id)
-select id, 'Quản trị viên', 'admin', null
-from auth.users
-where email = 'admin@example.com'
-on conflict (user_id) do update
-set full_name = excluded.full_name,
-    role = excluded.role,
-    lecturer_id = excluded.lecturer_id;
-```
-
-For a lecturer or academic advisor, use `faculty` or `advisor` and link the account to a lecturer row.
-
-## Local development
-
-1. Copy `.env.example` to `.env.local` and add the Supabase URL and publishable key.
-2. Start the development server:
-
-   ```powershell
-   npm install
-   npm run dev
-   ```
-
-Without Supabase environment variables, the app displays a setup page. Users without a profile cannot access application data until an administrator assigns a role.
-
-## Docker deployment
-
-Docker runs the Next.js app; PostgreSQL and Auth remain in the configured Supabase project.
-
-1. Apply the Supabase migration and copy `.env.production.example` to `.env.production`. Fill in the project URL, publishable key, and admin email.
-2. For the temporary admin, copy `.env.bootstrap.example` to `.env.bootstrap` and set `SUPABASE_SERVICE_ROLE_KEY` and `BOOTSTRAP_ADMIN_PASSWORD=123456`.
-
-   ```powershell
-   Copy-Item .env.production.example .env.production
-   Copy-Item .env.bootstrap.example .env.bootstrap
-   ```
-
-3. Run the one-time admin bootstrap from PowerShell:
-
-   ```powershell
-   docker compose --profile bootstrap --env-file .env.production run --rm bootstrap-admin
-   ```
-
-   This short-lived container creates/updates the admin; those secrets are not passed to the web container.
-4. Remove `.env.bootstrap` after successful bootstrap, then build and start the web app:
-
-   ```powershell
-   docker compose --env-file .env.production up -d --build
-   ```
-
-5. The app binds to `127.0.0.1:3000`. Put a TLS-enabled reverse proxy such as Nginx or Traefik in front of it for public access. Configure the production Site URL and allowed redirect URLs in Supabase Authentication.
-
-The bootstrap user can sign in as `admin` with the configured password. To rotate it through backend configuration, set a new `BOOTSTRAP_ADMIN_PASSWORD` in `.env.bootstrap` and rerun the bootstrap command. Both `.env.production` and `.env.bootstrap` are git-ignored and must never be committed.
-
-## Deploy to Vercel
-
-1. Push the project to a Git provider and import it into Vercel.
-2. Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` to the Vercel project's Environment Variables for Preview and Production.
-3. Deploy. Create the initial admin in Supabase Auth and assign its profile using the SQL above, or run the bootstrap script from a trusted environment with the server-only service-role key.
-4. In Supabase Authentication URL Configuration, set the production Site URL and add the Vercel production URL to the allowed redirect URLs.
-
-## Roles
-
-- **admin:** manage schedules and research records, approve submissions, read lecturer/course data, and add class notes.
-- **faculty:** view workload data and submit research for approval. Submitted research is marked `PENDING`.
-- **advisor:** view assigned classes and supervision records, and add notes to assigned classes.
-
-The database policies are the authorization boundary; hiding an action in the UI is not treated as access control.
-
-## Initial data
-
-The migration seeds a small starter dataset based on the original demo UI so the dashboard has data on first setup. Replace those sample lecturer, class, research, and supervision rows with approved institutional data before operational use. The initial schedules, courses, and research are associated with `HK1 (2026-2027)`.
-
-## Validation
-
-```powershell
+```bash
 npm run lint
 npm run build
 ```
+
+## Cấu trúc thư mục
+
+```text
+app/
+  login/           Đăng nhập
+  (app)/           Khu vực sau đăng nhập: tổng quan, lịch, NCKH, cố vấn, báo cáo, tài khoản
+  api/             Route Handlers: auth, schedules, research, classes/[id]/notes, users
+components/        AppShell (thanh bên, chọn học kỳ), thành phần giao diện dùng chung
+lib/               db, auth, phân quyền, truy vấn dữ liệu, tính giờ chuẩn
+db/migrations/     Cấu trúc cơ sở dữ liệu
+db/demo/           Dữ liệu mẫu
+public/brand/      Logo VPU (SVG)
+proxy.ts           Chặn nhanh người chưa đăng nhập
+```
+
+## Quy tắc nghiệp vụ
+
+- **Giờ giảng dạy** = tổng (số tiết × hệ số) các lớp học phần + giờ hướng dẫn sinh viên.
+- **Giờ NCKH** = giờ quy đổi của công trình **đã duyệt** × tỷ lệ đóng góp của từng tác giả (tổng 100%).
+- **Xếp lịch** từ chối khi trùng phòng, trùng giảng viên, trùng lớp trong cùng buổi, hoặc lớp vượt sức chứa phòng. Nhập hàng loạt từ CSV/XLSX (tối đa 500 dòng) là thao tác tất cả hoặc không có gì.
+- Giảng viên kê khai công trình có tên mình sẽ ở trạng thái chờ duyệt; quản trị khoa ghi nhận thì được duyệt ngay.

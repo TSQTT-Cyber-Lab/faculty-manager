@@ -1,167 +1,76 @@
-import { errorResponse, readJson, requireRole, requireUser, ApiError } from "@/lib/api-auth";
-import type { Json } from "@/lib/database.types";
+import { isAdmin } from "@/lib/auth";
+import { pool, query } from "@/lib/db";
+import { ApiError, guard, id, num, readJson, route, str } from "@/lib/http";
 
-interface AuthorInput {
-  lecturerId: number;
-  role: "MAIN" | "CORRESPONDING" | "MEMBER";
-  percent: number;
+const ROLES = ["MAIN", "CORRESPONDING", "MEMBER"];
+
+function parseAuthors(value: unknown) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 30) {
+    throw new ApiError(400, "Cần khai báo từ 1 đến 30 tác giả.");
+  }
+  const authors = value.map((raw) => {
+    const item = (raw ?? {}) as Record<string, unknown>;
+    if (typeof item.role !== "string" || !ROLES.includes(item.role)) throw new ApiError(400, "Vai trò tác giả không hợp lệ.");
+    return {
+      lecturerId: id(item.lecturerId, "Giảng viên"),
+      role: item.role,
+      percent: num(item.percent, "Tỷ lệ đóng góp", 0, 100),
+    };
+  });
+  if (new Set(authors.map((a) => a.lecturerId)).size !== authors.length) {
+    throw new ApiError(400, "Một giảng viên không được khai báo hai lần.");
+  }
+  if (Math.abs(authors.reduce((sum, a) => sum + a.percent, 0) - 100) > 0.01) {
+    throw new ApiError(400, "Tổng tỷ lệ đóng góp phải bằng 100%.");
+  }
+  return authors;
 }
 
-function isAuthorInput(value: unknown): value is AuthorInput {
-  if (typeof value !== "object" || value === null) return false;
-  const author = value as Record<string, unknown>;
-  return (
-    typeof author.lecturerId === "number" &&
-    Number.isInteger(author.lecturerId) &&
-    typeof author.percent === "number" &&
-    Number.isFinite(author.percent) &&
-    author.percent >= 0 &&
-    author.percent <= 100 &&
-    (author.role === "MAIN" ||
-      author.role === "CORRESPONDING" ||
-      author.role === "MEMBER")
+export const POST = route(async (request: Request) => {
+  const user = await guard(request, { roles: ["super_admin", "admin", "faculty"] });
+  const body = await readJson(request);
+  const authors = parseAuthors(body.authors);
+  const admin = isAdmin(user.role);
+  // Lecturers can only declare works they co-author; administrators' entries need no approval.
+  if (!admin && !authors.some((a) => a.lecturerId === user.lecturerId)) {
+    throw new ApiError(403, "Bạn chỉ có thể kê khai công trình có tên mình trong danh sách tác giả.");
+  }
+
+  const rows = await query<{ id: number }>(
+    `insert into research_works (semester_id, title, category, base_hours, status, authors, created_by)
+     select s.id, $2, $3, $4, $5, $6::jsonb, $7 from semesters s where s.name = $1
+     returning id`,
+    [
+      str(body.semester, "Học kỳ", 100),
+      str(body.title, "Tên công trình", 500),
+      str(body.category, "Loại công trình", 200),
+      num(body.baseHours, "Giờ quy đổi", 0, 5000),
+      admin ? "APPROVED" : "PENDING",
+      JSON.stringify(authors),
+      user.id,
+    ]
   );
-}
+  if (!rows[0]) throw new ApiError(404, "Không tìm thấy học kỳ.");
+  return Response.json({ id: rows[0].id }, { status: 201 });
+});
 
-export async function POST(request: Request) {
-  try {
-    const { supabase, profile } = await requireUser();
-    requireRole(profile, ["admin", "faculty"]);
-    const body = await readJson(request);
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      !("semester" in body) ||
-      !("title" in body) ||
-      !("category" in body) ||
-      !("baseHours" in body) ||
-      !("authors" in body) ||
-      typeof body.semester !== "string" ||
-      typeof body.title !== "string" ||
-      typeof body.category !== "string" ||
-      !body.title.trim() ||
-      typeof body.baseHours !== "number" ||
-      !Number.isFinite(body.baseHours) ||
-      Number(body.baseHours) < 0 ||
-      !Array.isArray(body.authors) ||
-      body.authors.length === 0
-    ) {
-      throw new ApiError("Thông tin công trình không hợp lệ.", 400);
-    }
+export const PATCH = route(async (request: Request) => {
+  await guard(request, { adminOnly: true });
+  const workId = id(new URL(request.url).searchParams.get("id"), "Mã công trình");
+  const result = await pool.query("update research_works set status = 'APPROVED' where id = $1", [workId]);
+  if (!result.rowCount) throw new ApiError(404, "Không tìm thấy công trình.");
+  return Response.json({ ok: true });
+});
 
-    if (!body.authors.every(isAuthorInput)) {
-      throw new ApiError("Thông tin tác giả không hợp lệ.", 400);
-    }
-    const authors = body.authors;
-    if (new Set(authors.map((author) => author.lecturerId)).size !== authors.length) {
-      throw new ApiError("Không thể lặp lại cùng một giảng viên trong danh sách tác giả.", 400);
-    }
-    const totalPercent = authors.reduce((sum, author) => sum + author.percent, 0);
-    if (Math.abs(totalPercent - 100) > 0.01) {
-      throw new ApiError("Tổng tỷ lệ tác giả phải bằng 100%.", 400);
-    }
-
-    const { data: semester, error: semesterError } = await supabase
-      .from("semesters")
-      .select("id")
-      .eq("name", body.semester)
-      .maybeSingle();
-    if (semesterError) {
-      throw new ApiError(`Không thể xác định học kỳ: ${semesterError.message}`, 500);
-    }
-    if (!semester) throw new ApiError("Học kỳ không tồn tại.", 400);
-
-    const { data, error } = await supabase
-      .from("research_works")
-      .insert({
-        semester_id: semester.id,
-        title: body.title.trim(),
-        category: body.category,
-        base_hours: Number(body.baseHours),
-        status: profile.role === "admin" ? "APPROVED" : "PENDING",
-        authors: authors.map(
-          (author) =>
-            ({
-              lecturerId: author.lecturerId,
-              role: author.role,
-              percent: author.percent,
-            }) satisfies Json
-        ),
-        created_by: profile.user_id,
-      })
-      .select("*")
-      .single();
-
-    if (error) {
-      const status = error.code === "42501" ? 403 : 400;
-      throw new ApiError(`Không thể lưu công trình: ${error.message}`, status);
-    }
-
-    return Response.json({
-      research: {
-        id: data.id,
-        title: data.title,
-        category: data.category,
-        baseHours: Number(data.base_hours),
-        status: data.status,
-        authors,
-      },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
-
-export async function DELETE(request: Request) {
-  try {
-    const { supabase, profile } = await requireUser();
-    requireRole(profile, ["admin"]);
-    const id = Number(new URL(request.url).searchParams.get("id"));
-    if (!Number.isInteger(id) || id < 1) throw new ApiError("Mã công trình không hợp lệ.", 400);
-
-    const { data, error } = await supabase
-      .from("research_works")
-      .delete()
-      .eq("id", id)
-      .select("id")
-      .maybeSingle();
-    if (error) throw new ApiError(`Không thể xóa công trình: ${error.message}`, 400);
-    if (!data) throw new ApiError("Công trình không tồn tại hoặc bạn không có quyền xóa.", 404);
-    return Response.json({ deleted: true });
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
-
-export async function PATCH(request: Request) {
-  try {
-    const { supabase, profile } = await requireUser();
-    requireRole(profile, ["admin"]);
-    const id = Number(new URL(request.url).searchParams.get("id"));
-    if (!Number.isInteger(id) || id < 1) {
-      throw new ApiError("Mã công trình không hợp lệ.", 400);
-    }
-
-    const body = await readJson(request);
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      !("status" in body) ||
-      body.status !== "APPROVED"
-    ) {
-      throw new ApiError("Trạng thái duyệt không hợp lệ.", 400);
-    }
-
-    const { data, error } = await supabase
-      .from("research_works")
-      .update({ status: "APPROVED" })
-      .eq("id", id)
-      .select("id, status")
-      .maybeSingle();
-    if (error) throw new ApiError(`Không thể duyệt công trình: ${error.message}`, 400);
-    if (!data) throw new ApiError("Công trình không tồn tại hoặc bạn không có quyền duyệt.", 404);
-    return Response.json({ id: data.id, status: data.status });
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
+export const DELETE = route(async (request: Request) => {
+  const user = await guard(request, { roles: ["super_admin", "admin", "faculty"] });
+  const workId = id(new URL(request.url).searchParams.get("id"), "Mã công trình");
+  // Lecturers may withdraw only their own works that are still pending.
+  const result = await pool.query(
+    `delete from research_works
+      where id = $1 and ($2 or (status = 'PENDING' and created_by = $3))`,
+    [workId, isAdmin(user.role), user.id]
+  );
+  if (!result.rowCount) throw new ApiError(404, "Không tìm thấy công trình hoặc bạn không có quyền xóa.");
+  return Response.json({ deleted: true });
+});

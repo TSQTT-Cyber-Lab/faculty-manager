@@ -1,62 +1,38 @@
-import { createClient } from "@/lib/supabase/server";
+import { createSession } from "@/lib/auth";
+import { query } from "@/lib/db";
+import { ApiError, readJson, route, str } from "@/lib/http";
+import { verifyPassword } from "@/lib/password";
 
-export async function POST(request: Request) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ error: "Dữ liệu đăng nhập không hợp lệ." }, { status: 400 });
+// In-memory throttle: 5 failures per username+IP per 15 minutes.
+// shortcut: per-process only, move to the database if the app ever runs on several instances.
+const failures = new Map<string, { count: number; since: number }>();
+const WINDOW_MS = 15 * 60_000;
+const MAX_FAILURES = 5;
+
+export const POST = route(async (request: Request) => {
+  const body = await readJson(request);
+  const username = str(body.username, "Tên đăng nhập", 100);
+  const password = str(body.password, "Mật khẩu", 200);
+
+  const key = `${username.toLowerCase()}|${request.headers.get("x-forwarded-for") ?? "local"}`;
+  const entry = failures.get(key);
+  if (entry && Date.now() - entry.since < WINDOW_MS && entry.count >= MAX_FAILURES) {
+    throw new ApiError(429, "Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.");
   }
 
-  if (typeof body !== "object" || body === null) {
-    return Response.json({ error: "Dữ liệu đăng nhập không hợp lệ." }, { status: 400 });
-  }
-  const username = "username" in body ? body.username : undefined;
-  const password = "password" in body ? body.password : undefined;
-  if (
-    typeof username !== "string" ||
-    typeof password !== "string" ||
-    !username.trim() ||
-    !password
-  ) {
-    return Response.json(
-      { error: "Vui lòng nhập tài khoản và mật khẩu." },
-      { status: 400 }
-    );
+  const rows = await query<{ id: string; password_hash: string; is_active: boolean }>(
+    "select id, password_hash, is_active from users where lower(username) = lower($1)",
+    [username]
+  );
+  const user = rows[0];
+  const valid = user ? await verifyPassword(password, user.password_hash) : false;
+  if (!user || !valid || !user.is_active) {
+    const fresh = entry && Date.now() - entry.since < WINDOW_MS ? entry : { count: 0, since: Date.now() };
+    failures.set(key, { count: fresh.count + 1, since: fresh.since });
+    throw new ApiError(401, "Tên đăng nhập hoặc mật khẩu không đúng.");
   }
 
-  const normalizedUsername = username.trim();
-  const configuredUsername = process.env.ADMIN_LOGIN_USERNAME?.trim() || "admin";
-  let email = normalizedUsername;
-
-  if (normalizedUsername.toLowerCase() === configuredUsername.toLowerCase()) {
-    const configuredEmail = process.env.ADMIN_LOGIN_EMAIL?.trim();
-    if (!configuredEmail) {
-      return Response.json(
-        { error: "Máy chủ chưa cấu hình email cho tài khoản quản trị." },
-        { status: 503 }
-      );
-    }
-    email = configuredEmail;
-  } else if (!normalizedUsername.includes("@")) {
-    return Response.json(
-      { error: "Hãy dùng email hoặc tài khoản quản trị đã cấu hình." },
-      { status: 400 }
-    );
-  }
-
-  const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
-
-  if (error) {
-    return Response.json(
-      { error: "Tài khoản hoặc mật khẩu không đúng." },
-      { status: 401 }
-    );
-  }
-
-  return Response.json({ success: true });
-}
+  failures.delete(key);
+  await createSession(user.id);
+  return Response.json({ ok: true });
+});

@@ -1,112 +1,100 @@
-import { errorResponse, readJson, requireRole, requireUser, ApiError } from "@/lib/api-auth";
+import { pool, transaction } from "@/lib/db";
+import { ApiError, guard, id, num, readJson, route, str } from "@/lib/http";
 
-interface ScheduleInput {
-  courseId: number;
+interface Row {
+  courseCode: string;
   day: number;
   session: "Sáng" | "Chiều";
   room: string;
 }
 
-function isScheduleInput(value: unknown): value is ScheduleInput {
-  if (typeof value !== "object" || value === null) return false;
-  const item = value as Record<string, unknown>;
-  return (
-    typeof item.courseId === "number" &&
-    Number.isInteger(item.courseId) &&
-    typeof item.day === "number" &&
-    Number.isInteger(item.day) &&
-    item.day >= 2 &&
-    item.day <= 7 &&
-    (item.session === "Sáng" || item.session === "Chiều") &&
-    typeof item.room === "string" &&
-    item.room.length > 0
-  );
-}
-
-export async function POST(request: Request) {
-  try {
-    const { supabase, profile } = await requireUser();
-    requireRole(profile, ["admin"]);
-
-    const body = await readJson(request);
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      !("semester" in body) ||
-      !("schedules" in body) ||
-      typeof body.semester !== "string" ||
-      !Array.isArray(body.schedules) ||
-      body.schedules.length === 0 ||
-      body.schedules.length > 500
-    ) {
-      throw new ApiError("Dữ liệu lịch học không hợp lệ hoặc vượt quá 500 dòng.", 400);
-    }
-
-    const { data: semester, error: semesterError } = await supabase
-      .from("semesters")
-      .select("id")
-      .eq("name", body.semester)
-      .maybeSingle();
-    if (semesterError) {
-      throw new ApiError(`Không thể xác định học kỳ: ${semesterError.message}`, 500);
-    }
-    if (!semester) throw new ApiError("Học kỳ không tồn tại.", 400);
-
-    if (!body.schedules.every(isScheduleInput)) {
-      throw new ApiError("Có dòng lịch chứa dữ liệu không hợp lệ.", 400);
-    }
-    const schedules = body.schedules;
-
-    const { data, error } = await supabase
-      .from("schedules")
-      .insert(
-        schedules.map((item) => ({
-          semester_id: semester.id,
-          course_id: item.courseId,
-          day: item.day,
-          session: item.session,
-          room_code: item.room,
-          created_by: profile.user_id,
-        }))
-      )
-      .select("*");
-
-    if (error) {
-      const status = error.code === "42501" ? 403 : 400;
-      throw new ApiError(`Không thể lưu lịch: ${error.message}`, status);
-    }
-
-    return Response.json({
-      schedules: data.map((item) => ({
-        id: item.id,
-        courseId: item.course_id,
-        day: item.day,
-        session: item.session,
-        room: item.room_code,
-      })),
-    });
-  } catch (error) {
-    return errorResponse(error);
+function parseRows(value: unknown): Row[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 500) {
+    throw new ApiError(400, "Cần từ 1 đến 500 dòng lịch mỗi lần.");
   }
+  return value.map((raw, index) => {
+    const item = (raw ?? {}) as Record<string, unknown>;
+    const at = `Dòng ${index + 1}`;
+    const day = num(item.day, `${at}: Thứ`, 2, 7);
+    if (!Number.isInteger(day)) throw new ApiError(400, `${at}: Thứ không hợp lệ.`);
+    if (item.session !== "Sáng" && item.session !== "Chiều") {
+      throw new ApiError(400, `${at}: Buổi phải là "Sáng" hoặc "Chiều".`);
+    }
+    return {
+      courseCode: str(item.courseCode, `${at}: Mã lớp`, 100),
+      day,
+      session: item.session,
+      room: str(item.room, `${at}: Phòng`, 50).toUpperCase(),
+    };
+  });
 }
 
-export async function DELETE(request: Request) {
-  try {
-    const { supabase, profile } = await requireUser();
-    requireRole(profile, ["admin"]);
-    const id = Number(new URL(request.url).searchParams.get("id"));
-    if (!Number.isInteger(id) || id < 1) throw new ApiError("Mã lịch không hợp lệ.", 400);
+export const POST = route(async (request: Request) => {
+  const user = await guard(request, { adminOnly: true });
+  const body = await readJson(request);
+  const semesterName = str(body.semester, "Học kỳ", 100);
+  const rows = parseRows(body.schedules);
 
-    const { data, error } = await supabase
-      .from("schedules")
-      .delete()
-      .eq("id", id)
-      .select("id")
-      .maybeSingle();
-    if (error) throw new ApiError(`Không thể xóa lịch: ${error.message}`, 400);
-    if (!data) throw new ApiError("Lịch không tồn tại hoặc bạn không có quyền xóa.", 404);
-    return Response.json({ deleted: true });
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
+  // All-or-nothing: any conflict rolls back the whole batch.
+  const created = await transaction(async (client) => {
+    const semester = await client.query<{ id: number }>("select id from semesters where name = $1", [semesterName]);
+    if (!semester.rows[0]) throw new ApiError(404, "Không tìm thấy học kỳ.");
+    const semesterId = semester.rows[0].id;
+    await client.query("lock table schedules in share row exclusive mode");
+
+    const result: { id: number }[] = [];
+    for (const [index, row] of rows.entries()) {
+      const at = `Dòng ${index + 1}`;
+      const course = (
+        await client.query<{ id: number; code: string; students: number; lecturer_id: number }>(
+          "select id, code, students, lecturer_id from courses where semester_id = $1 and lower(code) = lower($2)",
+          [semesterId, row.courseCode]
+        )
+      ).rows[0];
+      if (!course) throw new ApiError(400, `${at}: Không tìm thấy mã lớp "${row.courseCode}".`);
+
+      const room = (await client.query<{ code: string; capacity: number }>("select code, capacity from rooms where upper(code) = $1", [row.room])).rows[0];
+      if (!room) throw new ApiError(400, `${at}: Phòng "${row.room}" không có trong danh sách.`);
+      if (course.students > room.capacity) {
+        throw new ApiError(400, `${at}: Lớp ${course.code} (${course.students} SV) vượt sức chứa phòng ${room.code} (${room.capacity} chỗ).`);
+      }
+
+      const clash = (
+        await client.query<{ code: string; room_code: string; lecturer_id: number; course_id: number }>(
+          `select c.code, s.room_code, c.lecturer_id, s.course_id
+             from schedules s join courses c on c.id = s.course_id
+            where s.semester_id = $1 and s.day = $2 and s.session = $3
+              and (s.room_code = $4 or c.lecturer_id = $5 or s.course_id = $6)
+            limit 1`,
+          [semesterId, row.day, row.session, room.code, course.lecturer_id, course.id]
+        )
+      ).rows[0];
+      if (clash) {
+        const reasons = [
+          clash.room_code === room.code && `trùng phòng ${room.code}`,
+          clash.lecturer_id === course.lecturer_id && "trùng giảng viên",
+          clash.course_id === course.id && "trùng lớp học phần",
+        ].filter(Boolean);
+        throw new ApiError(409, `${at}: Xung đột lịch Thứ ${row.day} (${row.session}) với ${clash.code}: ${reasons.join(", ")}.`);
+      }
+
+      const inserted = await client.query<{ id: number }>(
+        `insert into schedules (semester_id, course_id, day, session, room_code, created_by)
+         values ($1, $2, $3, $4, $5, $6) returning id`,
+        [semesterId, course.id, row.day, row.session, room.code, user.id]
+      );
+      result.push(inserted.rows[0]);
+    }
+    return result;
+  });
+
+  return Response.json({ created: created.length }, { status: 201 });
+});
+
+export const DELETE = route(async (request: Request) => {
+  await guard(request, { adminOnly: true });
+  const scheduleId = id(new URL(request.url).searchParams.get("id"), "Mã lịch");
+  const deleted = await pool.query("delete from schedules where id = $1", [scheduleId]);
+  if (!deleted.rowCount) throw new ApiError(404, "Không tìm thấy lịch.");
+  return Response.json({ deleted: true });
+});

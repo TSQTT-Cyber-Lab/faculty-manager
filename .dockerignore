@@ -1,8 +1,9 @@
 .git
 .next
 node_modules
-coverage
 .env*
 !.env.example
+design-system
+*.md
 npm-debug.log*
 *.tsbuildinfo
